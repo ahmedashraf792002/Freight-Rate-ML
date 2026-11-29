@@ -1,23 +1,58 @@
-# Freight Rate Prediction – Solution
+# 🚚 Freight Rate Prediction
+
+> A LightGBM model that predicts the posted rate of a freight load, validated out of time so the score reflects how it would work on future loads.
+
+## Overview
+
+Given a load's lane (pickup and delivery coordinates), distance, equipment type, weight and pickup date, the model predicts its posted rate in dollars. It was trained on January to October 2025 loads and checked on the later November to December 2025 set.
+
+## Approach
+
+- **Validation:** `validation.csv` (Nov to Dec 2025) comes strictly after `train_test.csv` (Jan to Oct 2025), so I use expanding-window folds in time: train before July and test July to August, train before September and test September, train before October and test October. Random K-fold would give optimistic numbers.
+- **Target and model:** the target is log(rate per mile). The prediction is `exp(prediction) x distance`. The model is LightGBM with L1 loss, which handles the roughly 1.5% heavy label outliers, averaged over 3 seeds.
+- **Features** (`src/features.py`): distance and log distance, great-circle distance, cleaned weight and a missing-weight flag, pickup and delivery latitude and longitude, equipment type and day of week.
+- **Cleaning:** negative weights (0.6%) are converted to absolute values. Missing weights (0.6%) are set to NaN with a flag. The 70-mile floor on very short lanes is kept as is.
+- **Dropped features:** `market_index` adds a 2 to 6% bias out of time (MAE goes from about 100 to about 145), and `quote_signal` has a correlation with rate that flips sign by month.
+
+## Results
+
+Mean over the 3 out-of-time folds (`outputs/cv_results.csv`):
+
+| | MAE | MAPE | MedAPE |
+|---|---|---|---|
+| LightGBM model | $100 | 4.35% | 1.66% |
+| Baseline (median $/mile per equipment type) | $227 | 10.4% | 6.8% |
+
+The full write-up is in `outputs/Freight_Rate_Report.pdf`.
+
+**Limitation:** the December chart inputs carry no market or quote values and the model has no seasonal or date-trend feature, so only day of week varies in that chart (about 1%).
+
+## Project structure
+
+```text
+src/features.py    cleaning and feature engineering
+src/train.py       time-based cross-validation, final model, predictions
+src/score.py       scores predictions and draws the December chart
+data/              train_test.csv, validation.csv and templates
+outputs/           predictions, cv_results.csv, report PDF, scorer chart
+```
 
 ## Run
+
 ```bash
 python -m pip install -r requirements.txt
-# data/ already contains train_test.csv, validation.csv, validation_predictions_template.csv, december_chart_inputs.csv
 python src/train.py --data-dir data --out-dir outputs
 python src/score.py --predictions outputs/validation_predictions.csv \
                 --december-predictions outputs/december_chart_inputs.csv \
-                --output-dir outputs/scorer_results 
+                --output-dir outputs/scorer_results
 ```
-Outputs: `outputs/validation_predictions.csv`, `outputs/december_chart_inputs.csv` (filled), `outputs/cv_results.csv`,
-`outputs/scorer_results/candidate_december.png`.
 
-## Approach (short)
-- **Split:** `validation.csv` is Nov–Dec 2025, strictly after `train_test.csv` (Jan–Oct 2025), so I validate out-of-time with
-  expanding-window folds (train < Jul → test Jul–Aug; train < Sep → test Sep; train < Oct → test Oct). Random K-fold would be optimistic.
-- **Target:** log(rate per mile); prediction = exp(ŷ) × distance. **Model:** LightGBM, L1 loss (robust to ~1.5% heavy label outliers), 3-seed average.
-- **Cleaning:** negative weights (0.6%) → abs; missing weight (0.6%) → NaN + flag; 70-mile distance floor on very short lanes kept as-is;
-  missing market_index (0.8%) irrelevant because the feature is dropped.
-- **Dropped features:** `market_index` (adds −2 to −6% bias out of time, MAE 100 → ~145) and `quote_signal` (correlation with rate flips sign by month).
-- **Result (mean over 3 out-of-time folds):** MAE $100, MAPE 4.35%, MedAPE 1.66% vs. $227 / 10.4% / 6.8% for an equipment-median $/mile baseline.
-- **December chart:** inputs carry no market/quote values, and the model has no seasonal/date-trend feature, so only day-of-week varies (~±1%).
+Outputs: `outputs/validation_predictions.csv`, the filled `outputs/december_chart_inputs.csv`, `outputs/cv_results.csv` and `outputs/scorer_results/candidate_december.png`.
+
+## Tech stack
+
+Python, pandas, NumPy, LightGBM, Matplotlib
+
+---
+
+Made by Ahmed Ashraf.
